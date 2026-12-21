@@ -249,7 +249,39 @@ def parse_status(status: bytes | bytearray) -> DarsStatus:
 MAV_STX_V2 = 0xFD
 MAV_MSG_HEARTBEAT = 0
 MAV_MSG_DARS_RID = 12920
-_MAV_CRC_EXTRA = {MAV_MSG_HEARTBEAT: 50, MAV_MSG_DARS_RID: 0x42}
+# DARS_STATUS: Waveshare ESP32-P4-NANO station health, every 10 s and at login.
+MAV_MSG_DARS_STATUS = 12927
+_MAV_CRC_EXTRA = {MAV_MSG_HEARTBEAT: 50, MAV_MSG_DARS_RID: 0x42, MAV_MSG_DARS_STATUS: 0x49}
+
+STATION_REASONS = {
+    0: "unknown", 1: "power on", 2: "reset button", 3: "software restart", 4: "crash",
+    5: "watchdog (hang)", 6: "power dip", 7: "task stopped responding", 8: "low memory",
+    9: "weekly maintenance restart", 10: "firmware update", 11: "restart command",
+}
+# Restarts the station did by itself because something went wrong.
+STATION_FAULT_REASONS = {4, 5, 6, 7, 8}
+
+
+def parse_station(payload: bytes) -> dict:
+    """DARS_STATUS payload (P4 firmware health.c) -> dict."""
+    p = payload.ljust(33, b"\x00")
+    ver = p[17:33].split(b"\x00", 1)[0].decode("ascii", "replace")
+    maint = p[7]
+    return {
+        "uptime_s": int.from_bytes(p[0:4], "little"),
+        "last_restart_code": p[4],
+        "last_restart": STATION_REASONS.get(p[4], "unknown"),
+        "starts": int.from_bytes(p[5:7], "little"),
+        "weekly_restart": bool(maint),
+        "weekly_restart_utc_offset": (maint - 13) if maint else None,
+        "sd_card": {0: "no card", 1: "logging", 2: "card problem, retrying"}.get(p[8], "unknown"),
+        "radio_ok": bool(p[9]),
+        "radio_restarts": int.from_bytes(p[10:12], "little"),
+        "memory_free_kb": int.from_bytes(p[14:16], "little"),
+        "memory_lowest_kb": int.from_bytes(p[12:14], "little"),
+        "network_link": bool(p[16]),
+        "firmware": ver,
+    }
 _MAV_HDR = 10        # STX..msgid
 _MAV_SIG_LEN = 13    # present when incompat_flags & 0x01
 _DARS_RID_LEN = 33

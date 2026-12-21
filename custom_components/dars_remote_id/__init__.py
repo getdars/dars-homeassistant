@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CARD_FILENAME,
     CARD_VERSION,
+    CONF_ACCESS_CODE,
     CONF_CONNECTION,
     CONF_DEVICE,
     CONF_FAA_LOOKUP,
@@ -55,6 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = DarsStreamCoordinator(
             hass, CONNECTION_NETWORK, entry.data[CONF_HOST], entry.data[CONF_PORT],
             entry.title, entry_id=entry.entry_id, faa_lookup=faa_lookup,
+            code=entry.data.get(CONF_ACCESS_CODE),
         )
     else:
         coordinator = DarsCoordinator(

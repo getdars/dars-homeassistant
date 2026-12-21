@@ -6,6 +6,8 @@ DARS_RID frame per Remote ID message) over:
 * USB, when the receiver is in USB mode; Home Assistant opens the serial port.
 * RS485 (M5Stack ToughC5), in any mode; an RS485-to-Ethernet bridge such as the
   Waveshare RS485 TO ETH (B) in TCP-server mode turns it into a TCP stream.
+* Ethernet (Waveshare ESP32-P4-NANO), TCP port 4196: the line "AUTH <access code>"
+  first, then the same stream plus DARS_STATUS (station health) every 10 s.
 
 This coordinator reuses the Bluetooth coordinator's drone registry, entity
 helpers and make/model lookup; only the link is different. The link counts as
@@ -24,7 +26,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
+    AUTH_RETRY_S,
     CONNECTION_NETWORK,
+    LOCKED_RETRY_S,
     CONNECTION_USB,
     RECONNECT_S,
     STREAM_BAUD,
@@ -32,19 +36,60 @@ from .const import (
     TICK_S,
 )
 from .coordinator import DarsCoordinator
-from .decoder import MAV_MSG_DARS_RID, MavlinkParser, parse_dars_rid
+from .decoder import (
+    MAV_MSG_DARS_RID,
+    MAV_MSG_DARS_STATUS,
+    STATION_FAULT_REASONS,
+    MavlinkParser,
+    parse_dars_rid,
+    parse_station,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 
+class DarsAuthError(Exception):
+    """The receiver refused the access code (``locked``: too many wrong codes)."""
+
+    def __init__(self, locked: bool) -> None:
+        super().__init__("logins locked for a minute" if locked else "wrong access code")
+        self.locked = locked
+
+
+async def _async_login(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, code: str
+) -> None:
+    """P4-NANO login: send the code, wait for the one-line answer."""
+    writer.write(f"AUTH {code.strip()}\n".encode())
+    await writer.drain()
+    line = (await asyncio.wait_for(reader.readline(), timeout=8)).strip()
+    if line == b"OK":
+        return
+    await _async_close_writer(writer)
+    if line == b"LOCKED":
+        raise DarsAuthError(True)
+    if line == b"DENIED":
+        raise DarsAuthError(False)
+    raise ConnectionError(f"unexpected login answer {line!r}")
+
+
 async def async_open_stream(
-    connection: str, target: str, port: int | None
+    connection: str, target: str, port: int | None, code: str | None = None
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    """Open the serial port or TCP socket. Raises on failure."""
+    """Open the serial port or TCP socket (and log in, with a code). Raises on failure."""
     if connection == CONNECTION_NETWORK:
-        return await asyncio.wait_for(
+        reader, writer = await asyncio.wait_for(
             asyncio.open_connection(target, port), timeout=10
         )
+        if code:
+            try:
+                await _async_login(reader, writer, code)
+            except DarsAuthError:
+                raise
+            except Exception:
+                await _async_close_writer(writer)
+                raise
+        return reader, writer
     # Imported here so a missing serial package only affects wired entries.
     import serial_asyncio_fast  # noqa: PLC0415
 
@@ -69,11 +114,13 @@ async def _async_close_writer(writer: asyncio.StreamWriter) -> None:
 
 
 async def async_probe_stream(
-    connection: str, target: str, port: int | None, timeout: float = 6.0
+    connection: str, target: str, port: int | None, timeout: float = 6.0,
+    code: str | None = None,
 ) -> bool:
-    """Config-flow check: does a D.A.R.S. MAVLink stream arrive here?"""
+    """Config-flow check: does a D.A.R.S. MAVLink stream arrive here?
+    Raises DarsAuthError when a P4-NANO refuses the access code."""
     _LOGGER.debug("probe %s %s:%s: opening", connection, target, port)
-    reader, writer = await async_open_stream(connection, target, port)
+    reader, writer = await async_open_stream(connection, target, port, code)
     _LOGGER.debug("probe %s: opened, waiting for frames", target)
     parser = MavlinkParser()
     got = 0
@@ -110,6 +157,7 @@ class DarsStreamCoordinator(DarsCoordinator):
         *,
         entry_id: str,
         faa_lookup: bool = True,
+        code: str | None = None,
     ) -> None:
         label = f"{target}:{port}" if connection == CONNECTION_NETWORK else target
         super().__init__(hass, label, name, entry_id=entry_id, faa_lookup=faa_lookup)
@@ -128,6 +176,8 @@ class DarsStreamCoordinator(DarsCoordinator):
         self._via = "USB" if connection == CONNECTION_USB else "RS485 (network)"
         self._task: asyncio.Task | None = None
         self._writer: asyncio.StreamWriter | None = None
+        self._code = code or None
+        self._reauth_started = False
 
     @property
     def device_connections(self) -> set[tuple[str, str]]:
@@ -167,20 +217,35 @@ class DarsStreamCoordinator(DarsCoordinator):
 
     async def _async_run(self) -> None:
         while not self._closing:
+            wait = RECONNECT_S
             try:
                 reader, self._writer = await async_open_stream(
-                    self.connection, self._target, self._port
+                    self.connection, self._target, self._port, self._code
                 )
                 _LOGGER.debug("%s: stream opened", self.address)
                 await self._async_read(reader)
             except asyncio.CancelledError:
                 raise
+            except DarsAuthError as err:
+                # Never retry a refused code quickly: 5 wrong codes lock every login
+                # on the receiver for a minute (the D.A.R.S. Viewer too).
+                wait = LOCKED_RETRY_S if err.locked else AUTH_RETRY_S
+                _LOGGER.warning(
+                    "%s: the receiver refused the access code (%s); trying again in %d s. "
+                    "If the code was changed, enter the new one (Reconfigure)",
+                    self.address, err, int(wait),
+                )
+                if not err.locked and not self._reauth_started:
+                    self._reauth_started = True
+                    entry = self.hass.config_entries.async_get_entry(self.entry_id)
+                    if entry is not None:
+                        entry.async_start_reauth(self.hass)
             except Exception as err:  # noqa: BLE001 - serial/socket errors vary
                 _LOGGER.debug("%s: stream error (%s)", self.address, err)
             await self._async_close()
             if self._closing:
                 break
-            await asyncio.sleep(RECONNECT_S)
+            await asyncio.sleep(wait)
 
     async def _async_read(self, reader: asyncio.StreamReader) -> None:
         parser = MavlinkParser()
@@ -205,6 +270,9 @@ class DarsStreamCoordinator(DarsCoordinator):
                 _LOGGER.debug("%s: receiving", self.address)
                 self._async_notify()
             for msg_id, payload in frames:
+                if msg_id == MAV_MSG_DARS_STATUS:
+                    self._on_station(parse_station(payload))
+                    continue
                 if msg_id != MAV_MSG_DARS_RID:
                     continue  # heartbeat: only keeps the link alive
                 parsed = parse_dars_rid(payload)
@@ -216,6 +284,20 @@ class DarsStreamCoordinator(DarsCoordinator):
                 drone = self.drones.get(parsed[0])
                 if drone is not None:
                     drone.via = self._via
+
+    def _on_station(self, st: dict) -> None:
+        """Station health from a P4-NANO. Logs a restart it did by itself."""
+        prev = self.station
+        self.station = st
+        self._via = "Network"
+        if self._model != "Waveshare ESP32-P4-NANO (PoE)":
+            self._update_model("Waveshare ESP32-P4-NANO (PoE)")
+        if prev is not None and prev["starts"] != st["starts"] and st["last_restart_code"] in STATION_FAULT_REASONS:
+            _LOGGER.warning("%s restarted by itself: %s", self.address, st["last_restart"])
+        elif prev is None and st["last_restart_code"] in STATION_FAULT_REASONS:
+            _LOGGER.info("%s: last restart was: %s", self.address, st["last_restart"])
+        self._announce_station()
+        self._async_notify()
 
     # ----- no GATT status on a wired feed --------------------------------- #
     async def _async_refresh_status(self) -> None:

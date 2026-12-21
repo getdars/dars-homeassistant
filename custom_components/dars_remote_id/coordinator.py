@@ -79,6 +79,11 @@ class DarsCoordinator:
         # sensor platform can add the battery entities for that board only.
         self._battery_listeners: list[Callable[[], None]] = []
         self._battery_announced = False
+        # Station health (Waveshare ESP32-P4-NANO over the network only), from
+        # DARS_STATUS; None until the first one. Listeners as for the battery.
+        self.station: dict | None = None
+        self._station_listeners: list[Callable[[], None]] = []
+        self._station_announced = False
 
         # FAA make/model resolver (serial -> declared make/model). Shared HA
         # session so its cookie jar carries the uasdoc.faa.gov session cookie.
@@ -225,6 +230,21 @@ class DarsCoordinator:
             cb()
         else:
             self._battery_listeners.append(cb)
+
+    def async_add_station_listener(self, cb: Callable[[], None]) -> None:
+        """Run ``cb`` once when the receiver first reports station health."""
+        if self._station_announced:
+            cb()
+        else:
+            self._station_listeners.append(cb)
+
+    def _announce_station(self) -> None:
+        if self._station_announced:
+            return
+        self._station_announced = True
+        for cb in self._station_listeners:
+            cb()
+        self._station_listeners.clear()
 
     async def _async_read_status(self) -> bool:
         """Read 0xFFF3: licence flag, board model, battery and power. Returns

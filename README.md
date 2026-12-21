@@ -89,6 +89,17 @@ Network** with the bridge's IP address and port (default 4196). ToughC5 RS485
 port: GND (black), 6–24 V in (red), A (yellow), B (white); the bridge doesn't
 supply power, so feed 12 V to both, for example from a PoE splitter.
 
+**Ethernet (Waveshare ESP32-P4-NANO PoE station).** **+ Add Integration → D.A.R.S.
+Drone Remote ID → Network** with the station's IP address or name, port 4196 and
+its **access code** (the D.A.R.S. app shows it in the receiver's settings when the
+phone is paired). If the code is changed later, Home Assistant asks for the new
+one (Repairs / re-authenticate). The station also reports its health, shown as
+diagnostic sensors: *Receiver running since*, *Receiver last restart* (power on,
+crash, watchdog, low memory, weekly maintenance restart, …) and *Receiver microSD
+log*; more details (starts, radio, memory, firmware, weekly restart) are attributes
+of *Receiver running since*. A restart the station did because something went
+wrong is also written to the Home Assistant log.
+
 The setup checks that D.A.R.S. data actually arrives before it saves. A wired
 link counts as connected while frames arrive, and reconnects on its own when
 the port or socket closes or nothing arrives for 10 seconds.

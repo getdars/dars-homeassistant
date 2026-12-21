@@ -3,6 +3,8 @@ and receiver battery (boards that report one: Waveshare ESP32-C5 kit, ToughC5)."
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -16,6 +18,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import DarsCoordinator
@@ -38,6 +41,13 @@ async def async_setup_entry(
     # Battery only exists on some boards; add it when the receiver reports one.
     coordinator.async_add_battery_listener(
         lambda: async_add_entities([DarsBattery(coordinator, entry)])
+    )
+    # Station health: Waveshare ESP32-P4-NANO on the network only.
+    coordinator.async_add_station_listener(
+        lambda: async_add_entities(
+            [DarsStationUptime(coordinator, entry), DarsStationRestart(coordinator, entry),
+             DarsStationSd(coordinator, entry)]
+        )
     )
 
 
@@ -131,3 +141,68 @@ class DarsBattery(DarsEntity, SensorEntity):
         if st is None or not st.has_battery:
             return {}
         return {"voltage": round(st.battery_mv / 1000, 2)}
+
+
+class _DarsStationSensor(DarsEntity, SensorEntity):
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _key = ""
+
+    def __init__(self, coordinator: DarsCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.unique_id}_{self._key}"
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.connected and self.coordinator.station is not None
+
+
+class DarsStationUptime(_DarsStationSensor):
+    """Time since the receiver last started. Shown as the start time, so the
+    state doesn't change every 10 s."""
+
+    _attr_translation_key = "station_started"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:timer-outline"
+    _key = "station_started"
+
+    @property
+    def native_value(self):
+        st = self.coordinator.station
+        if st is None:
+            return None
+        started = dt_util.utcnow() - timedelta(seconds=st["uptime_s"])
+        # Round to the minute: the 10 s status cadence would otherwise jitter it.
+        return started.replace(second=0, microsecond=0)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        st = self.coordinator.station or {}
+        return {k: st[k] for k in ("uptime_s", "starts", "firmware", "radio_ok", "radio_restarts",
+                                   "memory_free_kb", "memory_lowest_kb", "network_link",
+                                   "weekly_restart", "weekly_restart_utc_offset") if k in st}
+
+
+class DarsStationRestart(_DarsStationSensor):
+    """Why the receiver last restarted."""
+
+    _attr_translation_key = "station_last_restart"
+    _attr_icon = "mdi:restart"
+    _key = "station_last_restart"
+
+    @property
+    def native_value(self) -> str | None:
+        st = self.coordinator.station
+        return st["last_restart"] if st else None
+
+
+class DarsStationSd(_DarsStationSensor):
+    """microSD log state on the receiver."""
+
+    _attr_translation_key = "station_sd"
+    _attr_icon = "mdi:micro-sd"
+    _key = "station_sd"
+
+    @property
+    def native_value(self) -> str | None:
+        st = self.coordinator.station
+        return st["sd_card"] if st else None

@@ -47,4 +47,11 @@ CONF_DEVICE = "device"          # serial port path (USB)
 # once a second, so this long without a valid frame means the link is dead.
 STREAM_BAUD = 115200
 STREAM_IDLE_S = 10.0
-DEFAULT_NETWORK_PORT = 4196     # Waveshare RS485 TO ETH (B) default TCP port
+DEFAULT_NETWORK_PORT = 4196     # Waveshare RS485 TO ETH (B) default TCP port; also the P4-NANO's port
+# Waveshare ESP32-P4-NANO (PoE): the TCP stream needs the receiver's access code
+# ("AUTH <code>" line, answered "OK" / "DENIED" / "LOCKED"). RS485 bridges need none.
+CONF_ACCESS_CODE = "access_code"
+# After a refused code: wait this long before trying again. The receiver locks every
+# login for a minute after 5 wrong codes, which would also lock out the Viewer.
+AUTH_RETRY_S = 300.0
+LOCKED_RETRY_S = 70.0

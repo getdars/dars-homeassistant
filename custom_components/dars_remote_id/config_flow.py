@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ACCESS_CODE,
     CONF_CONNECTION,
     CONF_DEVICE,
     CONF_FAA_LOOKUP,
@@ -34,7 +35,7 @@ from .const import (
     DOMAIN,
     NAME_PREFIX,
 )
-from .stream import async_probe_stream
+from .stream import DarsAuthError, async_probe_stream
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -171,10 +172,13 @@ class DarsConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             port = int(user_input[CONF_PORT])
+            code = (user_input.get(CONF_ACCESS_CODE) or "").strip().upper()
             await self.async_set_unique_id(f"tcp:{host}:{port}")
             self._abort_if_unique_id_configured()
             try:
-                ok = await async_probe_stream(CONNECTION_NETWORK, host, port)
+                ok = await async_probe_stream(CONNECTION_NETWORK, host, port, code=code or None)
+            except DarsAuthError as err:
+                errors["base"] = "locked" if err.locked else "bad_code"
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("network probe of %s:%s failed: %s", host, port, err)
                 errors["base"] = "cannot_connect"
@@ -186,9 +190,11 @@ class DarsConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_CONNECTION: CONNECTION_NETWORK,
                             CONF_HOST: host,
                             CONF_PORT: port,
+                            **({CONF_ACCESS_CODE: code} if code else {}),
                         },
                     )
-                errors["base"] = "no_data_network"
+                # A P4-NANO closes the link without a word when no code was sent.
+                errors["base"] = "no_data_network" if code else "no_data_network_code"
         prev = user_input or {}
         return self.async_show_form(
             step_id="network",
@@ -198,8 +204,41 @@ class DarsConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Required(
                         CONF_PORT, default=prev.get(CONF_PORT, DEFAULT_NETWORK_PORT)
                     ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+                    vol.Optional(CONF_ACCESS_CODE, default=prev.get(CONF_ACCESS_CODE, "")): str,
                 }
             ),
+            errors=errors,
+        )
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        """The receiver refused the stored access code (a new code was made)."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            code = user_input[CONF_ACCESS_CODE].strip().upper()
+            try:
+                ok = await async_probe_stream(
+                    CONNECTION_NETWORK, entry.data[CONF_HOST], entry.data[CONF_PORT], code=code
+                )
+            except DarsAuthError as err:
+                errors["base"] = "locked" if err.locked else "bad_code"
+            except Exception:  # noqa: BLE001
+                errors["base"] = "cannot_connect"
+            else:
+                if ok:
+                    return self.async_update_reload_and_abort(
+                        entry, data_updates={CONF_ACCESS_CODE: code}
+                    )
+                errors["base"] = "no_data_network"
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_ACCESS_CODE): str}),
+            description_placeholders={"host": entry.data.get(CONF_HOST, "")},
             errors=errors,
         )
 

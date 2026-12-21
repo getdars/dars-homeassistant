@@ -31,10 +31,18 @@
       },
       "network": {
         "title": "Receiver on the network",
-        "description": "For the M5Stack ToughC5's RS485 port through an RS485-to-Ethernet bridge (for example Waveshare RS485 TO ETH (B)) set to TCP server, 115200 baud, 8N1. Enter the bridge's IP address and TCP port.",
+        "description": "For the Waveshare ESP32-P4-NANO (PoE): its IP address or name, port 4196 and its access code (the D.A.R.S. app shows it under the receiver's settings when the phone is paired). For the M5Stack ToughC5's RS485 port through an RS485-to-Ethernet bridge (for example Waveshare RS485 TO ETH (B)) set to TCP server, 115200 baud, 8N1: the bridge's IP address and TCP port, no access code.",
         "data": {
           "host": "IP address or host name",
-          "port": "TCP port"
+          "port": "TCP port",
+          "access_code": "Access code (ESP32-P4-NANO only)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "New access code",
+        "description": "The receiver at {host} refused the saved access code. Enter its current code (the D.A.R.S. app shows it when the phone is paired).",
+        "data": {
+          "access_code": "Access code"
         }
       }
     },
@@ -42,11 +50,15 @@
       "cannot_open": "Could not open that serial port. Check the port and that no other program is using it.",
       "no_data_usb": "The port opened but no D.A.R.S. data arrived. Make sure the receiver is in USB mode.",
       "cannot_connect": "Could not connect to that address and port.",
-      "no_data_network": "Connected, but no D.A.R.S. data arrived. Check the bridge's serial settings (115200 baud, 8N1) and the RS485 A/B wiring."
+      "no_data_network": "Connected, but no D.A.R.S. data arrived. Check the bridge's serial settings (115200 baud, 8N1) and the RS485 A/B wiring.",
+      "bad_code": "The receiver refused this access code.",
+      "locked": "Too many wrong codes: the receiver accepts no login for a minute. Wait, then try again.",
+      "no_data_network_code": "Connected, but no D.A.R.S. data arrived. A Waveshare ESP32-P4-NANO needs its access code. For an RS485 bridge: check its serial settings (115200 baud, 8N1) and the A/B wiring."
     },
     "abort": {
       "no_devices_found": "No unconfigured D.A.R.S. receivers were found in Bluetooth range. Make sure the device is powered on and nearby.",
-      "already_configured": "This receiver is already configured."
+      "already_configured": "This receiver is already configured.",
+      "reauth_successful": "The new access code works."
     }
   },
   "options": {
@@ -84,6 +96,15 @@
       },
       "battery": {
         "name": "Receiver battery"
+      },
+      "station_started": {
+        "name": "Receiver running since"
+      },
+      "station_last_restart": {
+        "name": "Receiver last restart"
+      },
+      "station_sd": {
+        "name": "Receiver microSD log"
       }
     },
     "device_tracker": {
