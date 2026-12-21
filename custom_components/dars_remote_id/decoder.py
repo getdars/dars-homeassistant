@@ -173,7 +173,8 @@ def is_licensed(status: bytes | bytearray) -> bool:
 #   [121] caps: 0x01 display, 0x02 buzzer, 0x04 SD card, 0x08 SD logging,
 #               0x10 display on, 0x20 external power / charging, 0x40 battery fields valid
 #   [122:124] battery mV (LE)   [124] battery %   (when caps & 0x40)
-#   [125] board flags: 0x01 touch screen (M5Stack ToughC5), 0x02 touch enabled
+#   [125] board flags: 0x01 touch screen (M5Stack ToughC5), 0x02 touch enabled,
+#         0x04 XIAO ESP32-C5 (a XIAO can also report a battery on its BAT pads)
 MODEL_C6L = "M5Stack Unit C6L"
 MODEL_XIAO = "Seeed XIAO ESP32-C5 (dual-band)"
 MODEL_XIAO_EXP = "Seeed XIAO ESP32-C5 + Expansion Board (dual-band)"
@@ -221,10 +222,12 @@ def parse_status(status: bytes | bytearray) -> DarsStatus:
         st.external_power = bool(caps & 0x20)
     if flags & 0x01:
         st.model = MODEL_TOUGHC5
-    elif st.has_battery:
-        st.model = MODEL_WAVESHARE
     elif caps & 0x1F:
         st.model = MODEL_XIAO_EXP
+    elif flags & 0x04:
+        st.model = MODEL_XIAO
+    elif st.has_battery:
+        st.model = MODEL_WAVESHARE
     else:
         st.model = MODEL_XIAO
     if caps & 0x1F or flags & 0x01:
