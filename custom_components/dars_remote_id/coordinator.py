@@ -27,6 +27,7 @@ from homeassistant.helpers.event import async_call_later, async_track_time_inter
 
 from .const import (
     DATA_UUID,
+    DOMAIN,
     DRONE_EXPIRE_S,
     RECONNECT_S,
     STATUS_REFRESH_S,
@@ -231,6 +232,15 @@ class DarsCoordinator:
         else:
             self._battery_listeners.append(cb)
 
+    @property
+    def known_model(self) -> str | None:
+        """Board model for new entities' device info: detected, else the hint."""
+        if self._model:
+            return self._model
+        if self.status is not None:
+            return self.status.model
+        return self.model_hint
+
     def async_add_station_listener(self, cb: Callable[[], None]) -> None:
         """Run ``cb`` once when the receiver first reports station health."""
         if self._station_announced:
@@ -275,12 +285,16 @@ class DarsCoordinator:
         reg = dr.async_get(self.hass)
         # This entry's own devices (async_get_device(connections=...) and
         # registry.devices lookups are deprecated). Runs until the model is set.
+        # Bluetooth receivers are found by address; wired ones (no connections)
+        # by the entry's identifier.
         conn = (dr.CONNECTION_BLUETOOTH, self.address)
+        entry = self.hass.config_entries.async_get_entry(self.entry_id)
+        ident = (DOMAIN, entry.unique_id) if entry is not None else None
         device = next(
             (
                 d
                 for d in dr.async_entries_for_config_entry(reg, self.entry_id)
-                if conn in d.connections
+                if conn in d.connections or (ident is not None and ident in d.identifiers)
             ),
             None,
         )

@@ -19,18 +19,18 @@ class DarsEntity(Entity):
     def __init__(self, coordinator: DarsCoordinator, entry: ConfigEntry) -> None:
         self.coordinator = coordinator
         self._entry = entry
-        self._attr_device_info = DeviceInfo(
-            connections=coordinator.device_connections,
-            identifiers={(DOMAIN, entry.unique_id)},
-            name=entry.title,
-            manufacturer="D.A.R.S.",
-        )
-        # The board model comes from the receiver's status read (coordinator),
-        # so only set it here once known; a fixed value would overwrite it.
-        if coordinator.status is not None:
-            self._attr_device_info["model"] = coordinator.status.model
-        elif coordinator.model_hint:
-            self._attr_device_info["model"] = coordinator.model_hint
+        # The board model comes from the receiver's status (coordinator), so only
+        # pass one once known; a fixed value would overwrite the detected board.
+        model = coordinator.known_model
+        info = {
+            "connections": coordinator.device_connections,
+            "identifiers": {(DOMAIN, entry.unique_id)},
+            "name": entry.title,
+            "manufacturer": "D.A.R.S.",
+        }
+        if model:
+            info["model"] = model
+        self._attr_device_info = DeviceInfo(**info)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
