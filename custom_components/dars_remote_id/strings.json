@@ -12,7 +12,7 @@
         "menu_options": {
           "pick_bluetooth": "Bluetooth",
           "usb": "USB cable (receiver in USB mode)",
-          "network": "Network (RS485 via an RS485-to-Ethernet bridge)"
+          "network": "Network / Ethernet (ESP32-P4-NANO PoE station, or RS485 via an RS485-to-Ethernet bridge)"
         }
       },
       "pick_bluetooth": {
@@ -30,7 +30,7 @@
         }
       },
       "network": {
-        "title": "Receiver on the network",
+        "title": "Receiver on the network (Ethernet)",
         "description": "For the Waveshare ESP32-P4-NANO (PoE): its IP address or name, port 4196 and its access code (the D.A.R.S. app shows it under the receiver's settings when the phone is paired). For the M5Stack ToughC5's RS485 port through an RS485-to-Ethernet bridge (for example Waveshare RS485 TO ETH (B)) set to TCP server, 115200 baud, 8N1: the bridge's IP address and TCP port, no access code.",
         "data": {
           "host": "IP address or host name",
