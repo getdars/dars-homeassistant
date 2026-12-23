@@ -178,6 +178,9 @@ class DarsStreamCoordinator(DarsCoordinator):
         self._writer: asyncio.StreamWriter | None = None
         self._code = code or None
         self._reauth_started = False
+        # A wired receiver should never drop, and Home Assistant hides info
+        # messages by default: warn.
+        self._link_log_level = logging.WARNING
 
     @property
     def device_connections(self) -> set[tuple[str, str]]:
@@ -223,13 +226,14 @@ class DarsStreamCoordinator(DarsCoordinator):
                     self.connection, self._target, self._port, self._code
                 )
                 _LOGGER.debug("%s: stream opened", self.address)
-                await self._async_read(reader)
+                self._log_link_down(await self._async_read(reader))
             except asyncio.CancelledError:
                 raise
             except DarsAuthError as err:
                 # Never retry a refused code quickly: 5 wrong codes lock every login
                 # on the receiver for a minute (the D.A.R.S. Viewer too).
                 wait = LOCKED_RETRY_S if err.locked else AUTH_RETRY_S
+                self._log_link_down("access code refused")
                 _LOGGER.warning(
                     "%s: the receiver refused the access code (%s); trying again in %d s. "
                     "If the code was changed, enter the new one (Reconfigure)",
@@ -242,24 +246,22 @@ class DarsStreamCoordinator(DarsCoordinator):
                         entry.async_start_reauth(self.hass)
             except Exception as err:  # noqa: BLE001 - serial/socket errors vary
                 _LOGGER.debug("%s: stream error (%s)", self.address, err)
+                self._log_link_down(str(err) or type(err).__name__)
             await self._async_close()
             if self._closing:
                 break
             await asyncio.sleep(wait)
 
-    async def _async_read(self, reader: asyncio.StreamReader) -> None:
+    async def _async_read(self, reader: asyncio.StreamReader) -> str:
+        """Read until the stream ends; returns why it ended (for the log)."""
         parser = MavlinkParser()
         while not self._closing:
             try:
                 data = await asyncio.wait_for(reader.read(1024), STREAM_IDLE_S)
             except asyncio.TimeoutError:
-                _LOGGER.debug(
-                    "%s: no data for %ss, reopening", self.address, STREAM_IDLE_S
-                )
-                return
+                return f"no data for {STREAM_IDLE_S:.0f} s"
             if not data:
-                _LOGGER.debug("%s: stream closed by the other side", self.address)
-                return
+                return "closed by the receiver"
             frames = parser.feed(data)
             self._frames_bad += parser.bad_frames
             parser.bad_frames = 0
@@ -267,7 +269,7 @@ class DarsStreamCoordinator(DarsCoordinator):
                 continue
             if not self.connected:
                 self.connected = True
-                _LOGGER.debug("%s: receiving", self.address)
+                self._log_link_up()
                 self._async_notify()
             for msg_id, payload in frames:
                 if msg_id == MAV_MSG_DARS_STATUS:
@@ -284,6 +286,7 @@ class DarsStreamCoordinator(DarsCoordinator):
                 drone = self.drones.get(parsed[0])
                 if drone is not None:
                     drone.via = self._via
+        return "stopped"
 
     def _on_station(self, st: dict) -> None:
         """Station health from a P4-NANO. Logs a restart it did by itself."""

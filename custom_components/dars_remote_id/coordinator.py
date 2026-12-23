@@ -102,6 +102,11 @@ class DarsCoordinator:
         self._cancel_tick: CALLBACK_TYPE | None = None
         self._closing = False
         self._connecting = False
+        # Link log: one line when the link drops, one when it is back (never one
+        # per retry). Bluetooth drops are routine at the edge of range: info only.
+        self._link_log_level = logging.INFO
+        self._link_down_at: float | None = None
+        self._link_was_up = False
 
     # ----- entity subscription --------------------------------------------- #
     @callback
@@ -119,6 +124,35 @@ class DarsCoordinator:
     def _async_notify(self) -> None:
         for update_callback in list(self._listeners):
             update_callback()
+
+    # ----- link log -------------------------------------------------------- #
+    def _log_link_up(self) -> None:
+        down_at, self._link_down_at = self._link_down_at, None
+        if down_at is None:
+            _LOGGER.info("%s: receiver connected", self.address)
+        else:
+            _LOGGER.log(
+                self._link_log_level,
+                "%s: receiver connected%s after %d s",
+                self.address,
+                " again" if self._link_was_up else "",
+                round(time.monotonic() - down_at),
+            )
+        self._link_was_up = True
+
+    def _log_link_down(self, reason: object) -> None:
+        if self._closing or self._link_down_at is not None:
+            return  # unloading, or this outage is logged already
+        self._link_down_at = time.monotonic()
+        _LOGGER.log(
+            self._link_log_level,
+            "%s: %s (%s); retrying until it is back",
+            self.address,
+            "connection to the receiver lost"
+            if self._link_was_up
+            else "cannot connect to the receiver",
+            reason,
+        )
 
     # ----- lifecycle ------------------------------------------------------- #
     async def async_start(self) -> None:
@@ -185,6 +219,7 @@ class DarsCoordinator:
             _LOGGER.debug(
                 "%s: connected (licensed=%s)", self.address, self.licensed
             )
+            self._log_link_up()
             self._async_notify()
         except Exception as err:  # noqa: BLE001 - many bleak error types
             _LOGGER.debug("%s: connect failed (%s)", self.address, err)
@@ -199,6 +234,7 @@ class DarsCoordinator:
         self.connected = False
         self._client = None
         if was_connected:
+            self._log_link_down("Bluetooth disconnected")
             self._async_notify()
         if not self._closing:
             self._schedule_reconnect()
@@ -321,6 +357,7 @@ class DarsCoordinator:
                 "%s: status read failed twice, reconnecting", self.address
             )
             self._status_failures = 0
+            self._log_link_down("no answer to two status reads")
             await self._async_disconnect()
             self._async_notify()
             self._schedule_reconnect()
