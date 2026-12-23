@@ -50,7 +50,9 @@ The icon and logo ship with the integration in
   - **USB**: the receiver plugged into the Home Assistant machine and switched
     to **USB mode** in the D.A.R.S. app; or
   - **Network (RS485)**: an M5Stack ToughC5 wired from its RS485 port to an
-    RS485‑to‑Ethernet bridge (see [Wired connections](#wired-connections-usb-and-rs485)).
+    RS485‑to‑Ethernet bridge (see [Wired connections](#wired-connections-usb-rs485-and-ethernet)); or
+  - **Network (Ethernet)**: a Waveshare ESP32‑P4‑NANO station on the same network,
+    with its access code.
 - A genuine, **activated** D.A.R.S. receiver running current firmware: the
   2.4 GHz M5Stack Unit C6L, or a dual‑band (2.4 + 5 GHz) board — Seeed XIAO
   ESP32‑C5, Waveshare ESP32‑C5‑WIFI6‑KIT or M5Stack ToughC5. Get at
@@ -68,7 +70,7 @@ The icon and logo ship with the integration in
 Manual install: copy `custom_components/dars_remote_id/` into your HA
 `config/custom_components/` and restart.
 
-## Wired connections (USB and RS485)
+## Wired connections (USB, RS485 and Ethernet)
 
 Besides Bluetooth, the integration can read the receiver's wired feed: the same
 MAVLink stream the D.A.R.S. Windows viewer and ATAK use (a heartbeat once a
@@ -165,8 +167,8 @@ but not placed on the map.
 
 ## Privacy and network access
 
-Detections travel from the receiver to Home Assistant over Bluetooth and stay in
-your Home Assistant. Two optional features make requests to the internet:
+Detections travel from the receiver to Home Assistant over Bluetooth, USB or your
+local network and stay in your Home Assistant. Two optional features make requests to the internet:
 
 - **FAA make/model lookup (Home Assistant server, on by default).** The first
   time the receiver picks up a drone that broadcasts a serial number, the
