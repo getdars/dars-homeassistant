@@ -94,7 +94,10 @@ supply power, so feed 12 V to both, for example from a PoE splitter.
 **Ethernet (Waveshare ESP32-P4-NANO PoE station).** **+ Add Integration → D.A.R.S.
 Drone Remote ID → Network** with the station's IP address or name, port 4196 and
 its **access code** (the D.A.R.S. app shows it in the receiver's settings when the
-phone is paired). If the code is changed later, Home Assistant asks for the new
+phone is paired). The code itself is never sent over the network, but the detections
+are not encrypted: keep the station on a network you trust, never forward its ports
+(4196 and 80) to the internet, and use a VPN for access from outside. Needs station
+firmware 2026.12.24.1 or later. If the code is changed later, Home Assistant asks for the new
 one (Repairs / re-authenticate). The station also reports its health, shown as
 diagnostic sensors: *Receiver running since*, *Receiver last restart* (power on,
 crash, watchdog, low memory, weekly maintenance restart, …) and *Receiver microSD

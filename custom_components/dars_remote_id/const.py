@@ -49,7 +49,7 @@ STREAM_BAUD = 115200
 STREAM_IDLE_S = 10.0
 DEFAULT_NETWORK_PORT = 4196     # Waveshare RS485 TO ETH (B) default TCP port; also the P4-NANO's port
 # Waveshare ESP32-P4-NANO (PoE): the TCP stream needs the receiver's access code
-# ("AUTH <code>" line, answered "OK" / "DENIED" / "LOCKED"). RS485 bridges need none.
+# (login in stream.py; the code itself is never sent). RS485 bridges need none.
 CONF_ACCESS_CODE = "access_code"
 # After a refused code: wait this long before trying again. The receiver locks every
 # login for a minute after 5 wrong codes, which would also lock out the Viewer.

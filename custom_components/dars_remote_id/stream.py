@@ -6,8 +6,9 @@ DARS_RID frame per Remote ID message) over:
 * USB, when the receiver is in USB mode; Home Assistant opens the serial port.
 * RS485 (M5Stack ToughC5), in any mode; an RS485-to-Ethernet bridge such as the
   Waveshare RS485 TO ETH (B) in TCP-server mode turns it into a TCP stream.
-* Ethernet (Waveshare ESP32-P4-NANO), TCP port 4196: the line "AUTH <access code>"
-  first, then the same stream plus DARS_STATUS (station health) every 10 s.
+* Ethernet (Waveshare ESP32-P4-NANO), TCP port 4196: a login that proves we know the
+  access code without sending it, then the same stream plus DARS_STATUS (station
+  health) every 10 s.
 
 This coordinator reuses the Bluetooth coordinator's drone registry, entity
 helpers and make/model lookup; only the link is different. The link counts as
@@ -19,7 +20,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import logging
+import secrets
 from datetime import timedelta
 
 from homeassistant.core import HomeAssistant
@@ -56,13 +60,36 @@ class DarsAuthError(Exception):
         self.locked = locked
 
 
+def login_answer(nonce_line: str, code: str) -> str:
+    """Answer to "NONCE <nonce> <board id>": proves we know the access code.
+
+    The code never crosses the network. The 100000 rounds are part of the
+    protocol; they make guessing the code from a recorded login slow.
+    """
+    _, nonce, board = nonce_line.split()
+    norm = "".join(c for c in code.upper() if c.isalnum())
+    key = hashlib.pbkdf2_hmac("sha256", norm.encode(), f"DARS-P4:{board}".encode(), 100000)
+    cnonce = secrets.token_hex(16)
+    proof = hmac.new(key, f"DARS-LOGIN1:{nonce}:{cnonce}".encode(), hashlib.sha256)
+    return f"LOGIN {cnonce} {proof.hexdigest()}"
+
+
 async def _async_login(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter, code: str
 ) -> None:
-    """P4-NANO login: send the code, wait for the one-line answer."""
-    writer.write(f"AUTH {code.strip()}\n".encode())
-    await writer.drain()
-    line = (await asyncio.wait_for(reader.readline(), timeout=8)).strip()
+    """P4-NANO login: HELLO, NONCE from the board, LOGIN with our proof, OK."""
+
+    async def ask(text: str) -> bytes:
+        writer.write(f"{text}\n".encode())
+        await writer.drain()
+        return (await asyncio.wait_for(reader.readline(), timeout=8)).strip()
+
+    line = await ask("HELLO")
+    if line.startswith(b"NONCE "):
+        # ~0.1 s of key stretching: not in the event loop.
+        line = await ask(
+            await asyncio.to_thread(login_answer, line.decode("ascii", "replace"), code)
+        )
     if line == b"OK":
         return
     await _async_close_writer(writer)
